@@ -66,8 +66,7 @@ export default class PGSRenderer {
   displaySets: DisplaySet[] = []
   shown?: DisplaySet
   time = 0
-  since = 0
-  loaded = false
+  controller = new AbortController()
   canvas
   context
   page = new OffscreenCanvas(1, 1)
@@ -78,20 +77,25 @@ export default class PGSRenderer {
   constructor (source: File | string, canvas: OffscreenCanvas) {
     this.canvas = canvas
     this.context = canvas.getContext('2d', { desynchronized: true })!
-    this._load(source).catch(console.error)
+    this._load(source).catch(e => {
+      if (!this.controller.signal.aborted) console.error(e)
+    })
   }
 
-  render (time: number, since: number) {
+  render (time: number) {
     this.time = time
-    this.since = since
     this._render()
+  }
+
+  destroy () {
+    this.controller.abort()
   }
 
   _render () {
     const index = this._after(this.time * CLOCK) - 1
     const set = this.displaySets[index]
-    // a set stays up until the next one, which is unknown if the video between them was skipped and the stream is still open
-    if (set && !this.loaded && set.pts < this.since * CLOCK) return this._draw(undefined, -1)
+    // a set stays up until the next one, but a seek can skip that one, so give up after a minute like mpv does
+    if (set && set.pts < (this.time - 60) * CLOCK) return this._draw(undefined, -1)
     this._draw(set, index)
   }
 
@@ -199,7 +203,7 @@ export default class PGSRenderer {
     let current: DisplaySet | undefined
     let pts = 0
     let buffer = new Uint8Array(0)
-    const stream = typeof source === 'string' ? (await fetch(source)).body! : source.stream()
+    const stream = typeof source === 'string' ? (await fetch(source, { signal: this.controller.signal })).body! : source.stream()
     for await (const chunk of stream) {
       buffer = buffer.length ? concat([buffer, chunk]) : chunk
       let offset = 0
@@ -228,8 +232,6 @@ export default class PGSRenderer {
       buffer = buffer.subarray(offset)
       this._render()
     }
-    this.loaded = true
-    this._render()
   }
 }
 

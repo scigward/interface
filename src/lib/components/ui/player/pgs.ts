@@ -14,15 +14,12 @@ export default class PGS implements Renderer {
   renderer?: Remote<PGSRenderer>
   timeOffset = 0
   time
-  seekTime
   busy = false
   destroyed = false
-  video
 
   constructor (anchor: HTMLElement, source: File | string, video?: HTMLVideoElement, frame?: Frame) {
-    this.video = video
     // no new frame comes while paused, so start with the one on screen
-    this.time = this.seekTime = video?.currentTime ?? frame?.mediaTime ?? 0
+    this.time = video?.currentTime ?? frame?.mediaTime ?? 0
     this.canvas.className = 'PGS size-full object-contain pointer-events-none absolute inset-0'
     anchor.after(this.canvas)
     const canvas = this.canvas.transferControlToOffscreen()
@@ -42,20 +39,8 @@ export default class PGS implements Renderer {
   }
 
   async render ({ mediaTime }: Frame) {
-    if (Math.abs(mediaTime - this.time) > 1) this.seekTime = mediaTime
     this.time = mediaTime
     await this._demandRender()
-  }
-
-  // a line that started before the last seek can be stale, the sets after it were never parsed
-  // the video element keeps its played ranges, the bunny player has none, so a jump in time counts as a seek there
-  _since () {
-    if (!this.video) return this.seekTime
-    const { played, currentTime } = this.video
-    for (let i = 0; i < played.length; ++i) {
-      if (played.start(i) <= currentTime && currentTime <= played.end(i)) return played.start(i)
-    }
-    return this.time
   }
 
   async _demandRender () {
@@ -63,7 +48,7 @@ export default class PGS implements Renderer {
     this.busy = true
     const { time, timeOffset } = this
     try {
-      await this.renderer.render(time + timeOffset, this._since() + timeOffset)
+      await this.renderer.render(time + timeOffset)
     } catch (e) {
       console.error(e)
     } finally {
@@ -87,6 +72,8 @@ export default class PGS implements Renderer {
     this.canvas.remove()
     try {
       await this.ready
+      // terminating the worker alone leaves its request pending in the browser
+      await this.renderer?.destroy()
       await this.renderer?.[releaseProxy]()
     } finally {
       this.worker.terminate()
